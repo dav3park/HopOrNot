@@ -1,4 +1,5 @@
 """경로, 노선, 단계, 날짜 분할 등 파이프라인 공통 설정. 값의 근거는 ml/README.md."""
+import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -8,7 +9,7 @@ DATA_DIR = ML_DIR / "data"
 RAW_DIR = DATA_DIR / "raw"
 BOARDING_DIR = RAW_DIR / "boarding2025"    # 경기데이터드림 2025 승하차 원본
 INTERIM_DIR = DATA_DIR / "interim"         # 운행, 도착 이벤트, 학습 샘플
-PREDICTIONS_DIR = DATA_DIR / "predictions" # 모델별 예측 결과 (evaluate.py 입력)
+PREDICTIONS_DIR = DATA_DIR / ("predictions_test" if os.environ.get("HOPORNOT_FINAL") == "1" else "predictions") # 모델별 예측 결과 (evaluate.py 입력)
 MODELS_DIR = ML_DIR / "models"
 
 TIMEZONE = "Asia/Seoul"
