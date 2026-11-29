@@ -45,6 +45,7 @@ import pandas as pd
 from scipy import optimize, stats
 
 from .config import INTERIM_DIR, MODELS_DIR, ONE_WAY_RATIO, PREDICTIONS_DIR, SPLITS, STAGE_MIN_SEATS
+from .split import FINAL
 
 ZONES = ("출발권", "서울권")  # 승차가 대부분인 구역
 MAX_ELAPSED_MINUTES = 60
@@ -384,6 +385,8 @@ def main():
     open_days = events["service_date"] < SPLITS["test"][0]
     train = events[open_days & (events["service_date"] <= args.train_end)]
     evaluation = events[open_days & (events["service_date"] > args.train_end)]
+    if FINAL:  # 최종 평가: 같은 학습 구간, 평가는 테스트 기간만
+        evaluation = events[(events["service_date"] >= SPLITS["test"][0]) & (events["service_date"] <= SPLITS["test"][1])]
     print(f"탑승 인원 표본 (버스 묶음): 학습 {len(train):,}개 (앞 묶음 만석 {train['prev_left_full'].sum():,}, "
           f"2대 이상 {(train['buses'] > 1).sum()}), 평가 {len(evaluation):,}개 (앞 묶음 만석 {evaluation['prev_left_full'].sum():,}, "
           f"2대 이상 {(evaluation['buses'] > 1).sum()})")
@@ -404,6 +407,8 @@ def main():
     report("앞차 만석이면 곱하기 (이전 방식)", evaluation, joined, seat_probs, legacy_mean, legacy_k)
     report("과거 평균 (노선·정류장·시간)", evaluation, joined, seat_probs, lambda f: naive_means(f, train), naive_k)
 
+    if FINAL:
+        return
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     ratios.reset_index().to_parquet(MODELS_DIR / "waiting_cells.parquet", index=False)
     (MODELS_DIR / "waiting.json").write_text(json.dumps({

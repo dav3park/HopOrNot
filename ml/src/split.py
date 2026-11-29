@@ -1,10 +1,15 @@
 """날짜 기준 학습·검증·테스트 분할과 롤링 평가 구간 (README 7장)."""
+import os
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 
 from .config import DAY_BOUNDARY_HOUR, KEY_WEIGHT, SPLITS
+
+
+# 환경변수 HOPORNOT_FINAL=1 이면 테스트 기간을 평가한다 (모델을 확정한 뒤 한 번만)
+FINAL = os.environ.get("HOPORNOT_FINAL") == "1"
 
 
 def service_date(timestamps: pd.Series) -> pd.Series:
@@ -25,7 +30,12 @@ def train_eval(samples: pd.DataFrame, train_end: date) -> tuple[pd.DataFrame, pd
 
     학습에서는 애매한 라벨을 뺀다. 평가 쪽은 evaluate.py가 거른다.
     """
-    open_samples = samples[samples["split"] != "test"]
+    if FINAL:
+        # 최종 평가: 학습은 train_end까지(검증 기간까지 확정된 설정), 평가는 테스트 기간만
+        known = samples[samples["split"].isin(["train", "val"])]
+        train = known[(known["service_date"] <= train_end) & ~known["ambiguous"]]
+        return train, samples[samples["split"] == "test"]
+    open_samples = samples[samples["split"].isin(["train", "val"])]  # 테스트 기간과 그 뒤는 제외
     train = open_samples[(open_samples["service_date"] <= train_end) & ~open_samples["ambiguous"]]
     return train, open_samples[open_samples["service_date"] > train_end]
 
