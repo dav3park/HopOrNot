@@ -15,19 +15,28 @@ import pandas as pd
 from src.evaluate import PROBABILITY_COLUMNS, ranked_probability_score, scores
 
 ROOT = Path(__file__).resolve().parent.parent
+from matplotlib import font_manager as _fm
+_FONT = Path.home() / "Library/Fonts/Freesentation-4Regular.ttf"
+if _FONT.exists():
+    _fm.fontManager.addfont(str(_FONT))
+    FONT_NAME = _fm.FontProperties(fname=str(_FONT)).get_name()
+else:
+    FONT_NAME = "AppleGothic"
 OUT = Path(__file__).resolve().parent / "fig_test"
 OUT.mkdir(exist_ok=True)
 mpl.rcParams.update({
-    "font.family": "AppleGothic", "axes.unicode_minus": False, "figure.dpi": 110, "savefig.dpi": 170,
+    "font.family": FONT_NAME, "axes.unicode_minus": False, "figure.dpi": 110, "savefig.dpi": 170,
     "savefig.bbox": "tight", "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
-    "grid.alpha": 0.25, "axes.axisbelow": True, "axes.titlesize": 13, "axes.titleweight": "bold", "legend.frameon": False,
+    "grid.alpha": 0.25, "axes.axisbelow": True, "axes.titlesize": 13, "axes.titleweight": "normal", "legend.frameon": False,
 })
-BLUE, GRAY, RED, AMBER, GREEN = "#1F5FBF", "#B7B7B7", "#D9534F", "#E3A04B", "#2FA37A"
+BLUE, GRAY, RED, AMBER, GREEN = "#1973AA", "#B9C7D0", "#5A6065", "#8FA3AF", "#6FB1D6"
+PURPLE, LIGHTBLUE = "#5A6065", "#A9CBE0"
 NAME = {"lgbm": "LightGBM", "mlp": "MLP", "delta": "좌석 변화량 회귀", "random_forest": "랜덤 포레스트",
         "logreg": "로지스틱 회귀", "frequency": "과거 빈도", "current_stage": "현재 단계 유지"}
 ORDER = ["lgbm", "mlp", "random_forest", "delta", "logreg", "frequency", "current_stage"]
 STAGES = ["0석", "1–4석", "5–9석", "10–19석", "20석+"]
-SCRATCH = Path("/private/tmp/claude-501/-Users-davepark/f71da239-3206-422d-b0bd-52172e117f32/scratchpad")
+# 대기 모델 출력(python -m src.waiting > data/waiting_val.txt, HOPORNOT_FINAL=1 로는 data/waiting_test.txt)
+SCRATCH = ROOT / "data"
 
 
 def load(directory, model):
@@ -57,17 +66,48 @@ def sel(frame, group):
     return frame if group == "전체" else frame[frame.segment == group]
 
 
+
+
+# 0. 문제정의 근거: 현재 잔여석이 많아도 4정거장 이상 뒤에 도착할 때 만석인 비율
+def fig_problem():
+    s = pd.read_parquet(ROOT / "data/interim/samples.parquet")
+    s = s[s.split.isin(["train", "val", "test"]) & ~s.ambiguous]
+    s = s[s.stops_ahead >= 4]
+    buckets = [("5–9석", 5, 9), ("10–19석", 10, 19), ("20석 이상", 20, 999)]
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    RES["problem"] = {}
+    w = 0.36
+    for k, (seg, col) in enumerate((("출근", BLUE), ("퇴근", GRAY))):
+        d = s[s.key_segment == seg]
+        vals, ns = [], []
+        for _, lo, hi in buckets:
+            x = d[d.current_seats.between(lo, hi)]
+            vals.append((x.stage == 0).mean() * 100)
+            ns.append(len(x))
+        bars = ax.bar(np.arange(3) + (k - 0.5) * w, vals, w, color=col, label=seg)
+        for b, v, n in zip(bars, vals, ns):
+            ax.text(b.get_x() + b.get_width() / 2, v + 1.2, f"{v:.0f}%", ha="center", fontsize=12)
+            ax.text(b.get_x() + b.get_width() / 2, 1.2, f"n={n:,}", ha="center", fontsize=8.5, color="white" if col == BLUE else "#333")
+        RES["problem"][seg] = {"pct_full": vals, "n": ns}
+    ax.set_xticks(range(3), [f"지금 {b[0]}" for b in buckets], fontsize=12)
+    ax.set_ylabel("4정거장 이상 뒤 도착 시 만석(0석)인 비율 (%)")
+    ax.set_ylim(0, 70)
+    ax.legend(loc="upper right", fontsize=11)
+    ax.grid(axis="x", visible=False)
+    save(fig, "p1_current_vs_arrival")
+
+
 # 1. 모델 순위: 테스트 RPS (검증과 나란히)
 def fig_ranking():
     fig, ax = plt.subplots(figsize=(10, 4.6))
     y = np.arange(len(ORDER))
     v = [rps(VAL[m]) for m in ORDER]
     t = [rps(TEST[m]) for m in ORDER]
-    ax.barh(y - 0.2, v, 0.38, color="#9DB7E0", label="검증 11/20–23")
+    ax.barh(y - 0.2, v, 0.38, color=LIGHTBLUE, label="검증 11/20–23")
     ax.barh(y + 0.2, t, 0.38, color=[BLUE if m == "lgbm" else GRAY for m in ORDER], label="테스트 11/24–27")
     for i, (a, b) in enumerate(zip(v, t)):
         ax.text(a + 0.003, i - 0.2, f"{a:.3f}", va="center", fontsize=8.5, color="#555")
-        ax.text(b + 0.003, i + 0.2, f"{b:.3f}", va="center", fontsize=9.5, fontweight="bold")
+        ax.text(b + 0.003, i + 0.2, f"{b:.3f}", va="center", fontsize=9.5, fontweight="normal")
     ax.set_yticks(y, [NAME[m] for m in ORDER])
     ax.invert_yaxis()
     ax.set_xlim(0, 0.24)
@@ -84,7 +124,7 @@ def fig_groups():
     groups = ["전체", "출근", "퇴근"]
     fig, ax = plt.subplots(figsize=(10, 4.4))
     w = 0.2
-    cols = [BLUE, "#8E6BBF", GREEN, AMBER]
+    cols = [BLUE, PURPLE, GREEN, AMBER]
     for k, m in enumerate(models):
         vals = [rps(sel(TEST[m], g)) for g in groups]
         bars = ax.bar(np.arange(3) + (k - 1.5) * w, vals, w, color=cols[k], label=NAME[m])
@@ -106,13 +146,13 @@ def fig_metrics():
              ("Brier P(≥1석)", "brier_1", False), ("Brier P(≥5석)", "brier_5", False), ("로그손실", "log_loss", False)]
     fig, axes = plt.subplots(1, 6, figsize=(14, 3.4), gridspec_kw={"wspace": 0.55})
     for ax, (label, key, up) in zip(axes, items):
-        ax.bar(["검증", "테스트"], [sv[key], st[key]], color=["#9DB7E0", BLUE], width=0.6)
+        ax.bar(["검증", "테스트"], [sv[key], st[key]], color=[LIGHTBLUE, BLUE], width=0.6)
         for i, x in enumerate([sv[key], st[key]]):
-            ax.text(i, x * 1.02, f"{x:.3f}", ha="center", fontsize=10, fontweight="bold")
+            ax.text(i, x * 1.02, f"{x:.3f}", ha="center", fontsize=10, fontweight="normal")
         ax.set_title(f"{label}\n({'높을수록' if up else '낮을수록'} 좋음)", fontsize=10)
         ax.set_ylim(0, max(sv[key], st[key]) * 1.25)
         ax.grid(False)
-    fig.suptitle("LightGBM 최종 지표: 검증과 테스트가 비슷하다", fontweight="bold", y=1.08)
+    fig.suptitle("LightGBM 최종 지표: 검증과 테스트가 비슷하다", fontweight="normal", y=1.08)
     save(fig, "t3_metrics")
     RES["lgbm_metrics"] = {"val": sv, "test": st}
 
@@ -172,7 +212,7 @@ def fig_distance():
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     RES["distance"] = {}
     for ax, key, title in zip(axes, ["rps", "macro_f1"], ["RPS (낮을수록 좋음)", "macro-F1 (높을수록 좋음)"]):
-        for m, c in (("lgbm", BLUE), ("mlp", "#8E6BBF"), ("frequency", AMBER)):
+        for m, c in (("lgbm", BLUE), ("mlp", PURPLE), ("frequency", AMBER)):
             vals = []
             for _, lo, hi in bins:
                 d = TEST[m][TEST[m].stops_ahead.between(lo, hi)]
@@ -181,7 +221,7 @@ def fig_distance():
             RES["distance"].setdefault(m, {})[key] = vals
         ax.set_title(title, fontsize=11)
     axes[0].legend()
-    fig.suptitle("멀리 있는 정류장일수록 어렵지만, 순위는 같다 (테스트)", fontweight="bold", y=1.03)
+    fig.suptitle("멀리 있는 정류장일수록 어렵지만, 순위는 같다 (테스트)", fontweight="normal", y=1.03)
     save(fig, "t6_distance")
 
 
@@ -191,7 +231,7 @@ def fig_days_bootstrap():
     days = [d for d in days if str(d) <= "2026-11-27"]
     fig, ax = plt.subplots(figsize=(8.6, 4.2))
     RES["daily"] = {}
-    for m, c in (("lgbm", BLUE), ("mlp", "#8E6BBF"), ("delta", GREEN), ("frequency", AMBER)):
+    for m, c in (("lgbm", BLUE), ("mlp", PURPLE), ("delta", GREEN), ("frequency", AMBER)):
         vals = [rps(TEST[m][TEST[m].day == d]) for d in days]
         ax.plot([f"{d.month}/{d.day}" for d in days], vals, marker="o", color=c, lw=2.4 if m == "lgbm" else 1.5, label=NAME[m])
         RES["daily"][m] = dict(zip([str(d) for d in days], vals))
@@ -269,13 +309,13 @@ def fig_waiting():
             ax.plot([v[n][key], t[n][key]], [i, i], color="#CCCCCC", lw=3, zorder=1)
             ax.scatter(v[n][key], i, s=70, facecolor="white", edgecolor=BLUE, lw=2, zorder=2, label="검증" if i == 0 else None)
             ax.scatter(t[n][key], i, s=90, color=BLUE if i == 0 else "#777", zorder=3, label="테스트" if i == 0 else None)
-            ax.text(t[n][key], i - 0.28, fmt.format(t[n][key]), ha="center", fontsize=9.5, fontweight="bold")
+            ax.text(t[n][key], i - 0.28, fmt.format(t[n][key]), ha="center", fontsize=9.5, fontweight="normal")
         ax.set_yticks(y, [short[n] for n in names] if ax is axes[0] else [""] * 3, fontsize=9)
         ax.invert_yaxis()
         ax.set_ylim(2.6, -0.6)
         ax.set_title(title, fontsize=11)
     axes[0].legend(loc="lower right", fontsize=9)
-    fig.suptitle('"내가 앉을 확률"의 앞 사람 수 추정: 채택한 방식이 테스트에서도 가장 낫다', fontweight="bold", y=1.04)
+    fig.suptitle('"내가 앉을 확률"의 앞 사람 수 추정: 채택한 방식이 테스트에서도 가장 낫다', fontweight="normal", y=1.04)
     save(fig, "t9_waiting")
     RES["waiting"] = {"val": v, "test": t}
 
@@ -290,7 +330,7 @@ def fig_full_recall():
         vals.append((d[PROBABILITY_COLUMNS].to_numpy().argmax(axis=1) == 0).mean())
     ax.bar([NAME[m] for m in ms], vals, color=[BLUE if m == "lgbm" else GRAY for m in ms])
     for i, x in enumerate(vals):
-        ax.text(i, x + 0.01, f"{x:.0%}", ha="center", fontweight="bold")
+        ax.text(i, x + 0.01, f"{x:.0%}", ha="center", fontweight="normal")
     ax.set_ylabel("실제 만석(0석)을 만석으로 맞힌 비율")
     ax.set_ylim(0, 1)
     ax.set_title("실제로 자리가 없는 경우를 얼마나 잡아내나 (테스트)")
@@ -298,7 +338,7 @@ def fig_full_recall():
     RES["full_recall"] = dict(zip(ms, vals))
 
 
-for f in (fig_ranking, fig_groups, fig_metrics, fig_confusion, fig_calibration, fig_distance, fig_days_bootstrap, fig_waiting, fig_full_recall):
+for f in (fig_problem, fig_ranking, fig_groups, fig_metrics, fig_confusion, fig_calibration, fig_distance, fig_days_bootstrap, fig_waiting, fig_full_recall):
     f()
 (Path(__file__).resolve().parent / "test_results.json").write_text(json.dumps(RES, ensure_ascii=False, indent=1, default=float))
 print("done")
